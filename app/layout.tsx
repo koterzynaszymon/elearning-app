@@ -16,7 +16,7 @@ const fontSans = Nunito({
 });
 
 export const metadata: Metadata = {
-  title: "Lumen — Learning, illuminated by AI",
+  title: "Lumen",
   description:
     "An AI-assisted e-learning platform where instructors build beautiful courses and learners stay on track.",
 };
