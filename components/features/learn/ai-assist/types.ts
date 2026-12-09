@@ -22,10 +22,11 @@ export type AiHelpEntry = {
   readonly error: string | null;
 };
 
+/** The server loads the lesson text from `lessonId` — the client never sends it. */
 export type AiHelpRequest = {
+  readonly lessonId: string;
   readonly selection: string;
   readonly prompt: string;
-  readonly lessonTitle: string;
 };
 
 export type AiHelpResult =

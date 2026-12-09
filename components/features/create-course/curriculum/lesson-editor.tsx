@@ -24,6 +24,7 @@ function insertTargetFor(entry: AiHelpEntry, mode: InsertMode): InsertTarget {
 const TITLE_MAX = 100;
 
 interface LessonEditorProps {
+  readonly courseId: string;
   readonly lesson: LessonDraft;
   readonly index: number;
   readonly total: number;
@@ -36,6 +37,7 @@ interface LessonEditorProps {
 }
 
 export function LessonEditor({
+  courseId,
   lesson,
   index,
   total,
@@ -49,8 +51,10 @@ export function LessonEditor({
   const canNext = index < total - 1;
 
   const assist = useLessonAiAssist({
+    courseId,
     lessonId: lesson.id,
     lessonTitle: lesson.title,
+    lessonHtml: lesson.content,
   });
 
   const editorRef = useRef<RichTextEditorHandle>(null);

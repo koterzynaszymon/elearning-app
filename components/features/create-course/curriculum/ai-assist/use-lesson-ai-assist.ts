@@ -11,8 +11,11 @@ import type { AiHelpEntry } from "./types";
 const NO_ENTRIES: readonly AiHelpEntry[] = [];
 
 interface UseLessonAiAssistArgs {
+  readonly courseId: string;
   readonly lessonId: string;
   readonly lessonTitle: string;
+  /** The editor's current HTML, sent as context with each request. */
+  readonly lessonHtml: string;
 }
 
 export interface LessonAiAssist {
@@ -30,8 +33,10 @@ export interface LessonAiAssist {
 }
 
 export function useLessonAiAssist({
+  courseId,
   lessonId,
   lessonTitle,
+  lessonHtml,
 }: UseLessonAiAssistArgs): LessonAiAssist {
   const [isOpen, setIsOpen] = useState(false);
   const [pendingSelection, setPendingSelection] = useState("");
@@ -51,6 +56,12 @@ export function useLessonAiAssist({
   useEffect(() => {
     lessonTitleRef.current = lessonTitle;
   }, [lessonTitle]);
+
+  // Read at submit time so typing in the editor doesn't recreate `submit`.
+  const lessonHtmlRef = useRef(lessonHtml);
+  useEffect(() => {
+    lessonHtmlRef.current = lessonHtml;
+  }, [lessonHtml]);
 
   const entries = entriesByLesson[lessonId] ?? NO_ENTRIES;
   const isBusy = entries.some((entry) => entry.status === "pending");
@@ -116,9 +127,11 @@ export function useLessonAiAssist({
 
       void lessonAiService
         .requestHelp({
+          courseId,
+          lessonTitle: lessonTitleRef.current,
+          lessonHtml: lessonHtmlRef.current,
           selection,
           prompt: trimmed,
-          lessonTitle: lessonTitleRef.current,
         })
         .then((result) => {
           if (result.success) {
@@ -141,7 +154,7 @@ export function useLessonAiAssist({
           });
         });
     },
-    [lessonId, patchEntry, pendingSelection, pendingRange],
+    [courseId, lessonId, patchEntry, pendingSelection, pendingRange],
   );
 
   return useMemo(

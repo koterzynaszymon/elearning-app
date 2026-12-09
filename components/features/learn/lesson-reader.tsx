@@ -85,7 +85,7 @@ export function LessonReader({
           </header>
 
           <div className="rounded-3xl border border-border bg-card p-6 shadow-soft sm:p-8">
-            <LessonAssistant lessonId={lesson.id} lessonTitle={lesson.title}>
+            <LessonAssistant lessonId={lesson.id}>
               <LessonContent html={lesson.html} />
             </LessonAssistant>
           </div>

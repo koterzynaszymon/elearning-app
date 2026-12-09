@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { lessonAiService } from "./lesson-ai-service";
 import type { AiHelpEntry } from "./types";
 
@@ -8,7 +8,6 @@ const NO_ENTRIES: readonly AiHelpEntry[] = [];
 
 interface UseLessonAiAssistArgs {
   readonly lessonId: string;
-  readonly lessonTitle: string;
 }
 
 export interface LessonAiAssist {
@@ -27,7 +26,6 @@ export interface LessonAiAssist {
 
 export function useLessonAiAssist({
   lessonId,
-  lessonTitle,
 }: UseLessonAiAssistArgs): LessonAiAssist {
   const [isOpen, setIsOpen] = useState(false);
   const [pendingSelection, setPendingSelection] = useState("");
@@ -38,11 +36,6 @@ export function useLessonAiAssist({
   useEffect(() => {
     setPendingSelection("");
   }, [lessonId]);
-
-  const lessonTitleRef = useRef(lessonTitle);
-  useEffect(() => {
-    lessonTitleRef.current = lessonTitle;
-  }, [lessonTitle]);
 
   const entries = entriesByLesson[lessonId] ?? NO_ENTRIES;
   const isBusy = entries.some((entry) => entry.status === "pending");
@@ -105,9 +98,9 @@ export function useLessonAiAssist({
 
       void lessonAiService
         .requestHelp({
+          lessonId: targetLesson,
           selection,
           prompt: trimmed,
-          lessonTitle: lessonTitleRef.current,
         })
         .then((result) => {
           if (result.success) {

@@ -227,6 +227,7 @@ export function CurriculumBuilder({
 
         {activeLesson ? (
           <LessonEditor
+            courseId={course.id}
             lesson={activeLesson}
             index={activeIndex}
             total={lessons.length}

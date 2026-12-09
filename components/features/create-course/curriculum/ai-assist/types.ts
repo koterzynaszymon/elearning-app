@@ -25,10 +25,16 @@ export type AiHelpEntry = {
   readonly error: string | null;
 };
 
+/**
+ * The lesson may be unsaved, so the author's current draft travels with the
+ * request; the server checks that the caller owns `courseId`.
+ */
 export type AiHelpRequest = {
+  readonly courseId: string;
+  readonly lessonTitle: string;
+  readonly lessonHtml: string;
   readonly selection: string;
   readonly prompt: string;
-  readonly lessonTitle: string;
 };
 
 export type AiHelpResult =

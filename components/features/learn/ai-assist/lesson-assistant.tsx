@@ -9,18 +9,16 @@ import { useLessonAiAssist } from "./use-lesson-ai-assist";
 
 interface LessonAssistantProps {
   readonly lessonId: string;
-  readonly lessonTitle: string;
   readonly children: React.ReactNode;
 }
 
 
 export function LessonAssistant({
   lessonId,
-  lessonTitle,
   children,
 }: LessonAssistantProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
-  const assist = useLessonAiAssist({ lessonId, lessonTitle });
+  const assist = useLessonAiAssist({ lessonId });
 
   return (
     <div>
