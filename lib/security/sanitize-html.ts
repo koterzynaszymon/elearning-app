@@ -26,7 +26,7 @@ const ALLOWED_SCHEMES: readonly string[] = ["http", "https", "mailto"];
 export function sanitizeLessonHtml(html: string): string {
   return sanitizeHtml(html, {
     allowedTags: [...ALLOWED_TAGS],
-    allowedAttributes: { a: ["href", "title"] },
+    allowedAttributes: { a: ["href", "title", "rel", "target"] },
     allowedSchemes: [...ALLOWED_SCHEMES],
     disallowedTagsMode: "discard",
     transformTags: {
@@ -41,8 +41,14 @@ export function sanitizeLessonHtml(html: string): string {
 
 /** The lesson's visible text with every tag stripped. */
 export function lessonPlainText(html: string): string {
-  return sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} })
-    .replace(/&nbsp;/g, " ")
+  // Insert a space after block-level closers so adjacent blocks don't merge into one word.
+  const separated = html.replace(
+    /<\/(p|h[1-6]|li|blockquote|pre)>|<br\s*\/?>/gi,
+    "$& ",
+  );
+  return sanitizeHtml(separated, { allowedTags: [], allowedAttributes: {} })
+    .replace(/&nbsp;|\u00a0/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
