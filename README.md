@@ -137,7 +137,7 @@ NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable or anon key>
 
 # Server-only, never prefix with NEXT_PUBLIC_
-SUPABASE_SERVICE_ROLE_KEY=<service role key>
+SUPABASE_SECRET_KEY=<secret key, SECRET_KEY from `supabase status -o env`>
 
 # Gemini API, server-only
 GEMINI_API_KEY=<your AI Studio key>
@@ -163,10 +163,27 @@ The app runs at [http://localhost:3000](http://localhost:3000).
 | `npx tsc --noEmit` | Type-check |
 | `npm test` | Run Vitest unit tests once |
 | `npm run test:watch` | Vitest in watch mode |
+| `npm run test:integration` | Database access-rule tests against local Supabase |
 | `supabase migration new <name>` | Create a new migration |
 | `supabase gen types typescript --local > lib/database.types.ts` | Regenerate DB types |
 
 Unit tests are colocated with the source as `*.test.ts`.
+
+### Integration tests (RLS and column privileges)
+`tests/integration/` checks the database access rules (TI-01 … TI-10) against the
+**local** Supabase stack. They are not part of `npm test`.
+
+```bash
+supabase start            # local stack must be running, migrations applied
+npm run test:integration
+```
+
+The config reads `API_URL`, `PUBLISHABLE_KEY` (or `ANON_KEY`) and `SECRET_KEY`
+(or `SERVICE_ROLE_KEY`) from the environment; if `API_URL` is unset it runs
+`supabase status -o env` itself. To use a CLI that is not on `PATH`, set
+`SUPABASE_CLI`, e.g. `SUPABASE_CLI="npx supabase@latest" npm run test:integration`.
+The tests create their own users and courses and delete them afterwards, and
+they refuse to run against a non-local `API_URL`.
 
 ---
 
@@ -187,7 +204,8 @@ See [ROADMAP.md](ROADMAP.md) for the detailed plan.
 ---
 
 ## Security notes
-- `SUPABASE_SERVICE_ROLE_KEY` and LLM API keys stay on the server only.
+- `SUPABASE_SECRET_KEY` and LLM API keys stay on the server only. The secret key bypasses RLS and is used only in `lib/supabase/admin.ts`: joining a private course after the password is verified, and setting a course password after the author is confirmed.
+- Private courses: the enrollments RLS policy accepts direct inserts only for published public courses; `courses.password_hash` is hidden from `anon`/`authenticated` by column privileges, and the UI reads `has_password` instead.
 - Lesson HTML is sanitised before it is rendered (`lib/security/sanitize-html.ts`).
 - Uploaded file paths are validated before Storage operations, and attachments are served only through short-lived signed URLs.
 - AI requests are rate limited per user. The limiter is in memory, so it resets on restart and is not shared between instances; a database-backed limit is planned.

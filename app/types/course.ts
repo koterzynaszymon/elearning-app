@@ -22,7 +22,8 @@ export type CourseType = {
   slug: string;
   description: string | null;
   is_public: boolean;
-  password_hash: string | null;
+  /** Whether a password is set. The hash itself is never sent to the app. */
+  has_password: boolean;
   status: CourseStatus;
   category: CourseCategory;
   level: CourseLevel;

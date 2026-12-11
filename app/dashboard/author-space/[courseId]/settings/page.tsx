@@ -45,7 +45,7 @@ export default async function CourseSettingsPage({
           title={course.title}
           description={course.description ?? ""}
           isPublic={course.is_public}
-          hasPassword={course.password_hash !== null}
+          hasPassword={course.has_password}
           category={course.category}
           level={course.level}
         />
