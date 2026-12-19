@@ -2,7 +2,9 @@
 
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { getAdminClient } from "@/lib/supabase/admin";
 import { hashPassword } from "@/lib/security/password";
 import {
   COURSE_CATEGORIES,
@@ -75,6 +77,11 @@ const PASSWORD_MIN = 4;
 const SLUG_BASE_MAX = 60;
 const SLUG_SUFFIX_BYTES = 3;
 
+// Explicit column list: anon/authenticated have no SELECT on password_hash
+// (migration 20261211000001), so `select *` is rejected by Postgres.
+const COURSE_COLUMNS =
+  "id, author_id, title, slug, description, is_public, has_password, status, category, level, created_at, updated_at";
+
 function slugify(value: string): string {
   return value
     .normalize("NFKD")
@@ -92,13 +99,45 @@ function buildSlug(title: string): string {
   return `${base}-${suffix}`;
 }
 
+type PasswordChange =
+  | { kind: "keep" }
+  | { kind: "set"; hash: string | null };
+
+const PASSWORD_REQUIRED_ERROR = `A private course needs a password of at least ${PASSWORD_MIN} characters`;
+
+async function resolvePasswordChange(
+  isPublic: boolean,
+  password: string | null,
+  hasPassword: boolean,
+): Promise<Result<PasswordChange>> {
+  if (isPublic) {
+    return {
+      success: true,
+      data: hasPassword ? { kind: "set", hash: null } : { kind: "keep" },
+    };
+  }
+  if (password) {
+    if (password.length < PASSWORD_MIN) {
+      return { success: false, error: PASSWORD_REQUIRED_ERROR };
+    }
+    return {
+      success: true,
+      data: { kind: "set", hash: await hashPassword(password) },
+    };
+  }
+  if (!hasPassword) {
+    return { success: false, error: PASSWORD_REQUIRED_ERROR };
+  }
+  return { success: true, data: { kind: "keep" } };
+}
+
 export async function getCourseById(
   courseId: string,
 ): Promise<CourseType | null> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("courses")
-    .select("*")
+    .select(COURSE_COLUMNS)
     .eq("id", courseId)
     .single();
   if (error) {
@@ -132,7 +171,7 @@ export async function getDraftCoursesByAuthor(): Promise<CourseType[]> {
   }
   const { data, error } = await supabase
     .from("courses")
-    .select("*")
+    .select(COURSE_COLUMNS)
     .eq("author_id", user.id)
     .eq("status", "draft")
     .order("updated_at", { ascending: false });
@@ -153,7 +192,7 @@ export async function getCoursesByAuthor(): Promise<AuthoredCourse[]> {
   }
   const { data, error } = await supabase
     .from("courses")
-    .select("*")
+    .select(COURSE_COLUMNS)
     .eq("author_id", user.id)
     .order("updated_at", { ascending: false });
   if (error) {
@@ -175,7 +214,7 @@ export async function getCourseByIdForAuthor(
   }
   const { data, error } = await supabase
     .from("courses")
-    .select("*")
+    .select(COURSE_COLUMNS)
     .eq("id", courseId)
     .eq("author_id", user.id)
     .single();
@@ -203,7 +242,7 @@ export async function publishCourse(
     .update({ status: "published" })
     .eq("id", courseId)
     .eq("author_id", user.id)
-    .select()
+    .select(COURSE_COLUMNS)
     .single();
 
   if (error) {
@@ -256,7 +295,7 @@ export async function updateCourseSettings({
 
   const { data: existing, error: fetchError } = await supabase
     .from("courses")
-    .select("password_hash")
+    .select("has_password")
     .eq("id", courseId)
     .eq("author_id", user.id)
     .single();
@@ -264,37 +303,35 @@ export async function updateCourseSettings({
     return { success: false, error: "Course not found" };
   }
 
-  let passwordHash: string | null = existing.password_hash;
-  if (isPublic) {
-    passwordHash = null;
-  } else if (password) {
-    if (password.length < PASSWORD_MIN) {
-      return {
-        success: false,
-        error: `A private course needs a password of at least ${PASSWORD_MIN} characters`,
-      };
-    }
-    passwordHash = await hashPassword(password);
-  } else if (!passwordHash) {
-    return {
-      success: false,
-      error: `A private course needs a password of at least ${PASSWORD_MIN} characters`,
-    };
+  const change = await resolvePasswordChange(
+    isPublic,
+    password,
+    existing.has_password as boolean,
+  );
+  if (!change.success) {
+    return change;
   }
 
-  const { data, error } = await supabase
+  const fields = { title, description, is_public: isPublic, category, level };
+  let writer: SupabaseClient = supabase;
+  let payload: Record<string, unknown> = fields;
+  if (change.data.kind === "set") {
+    // password_hash is not writable by `authenticated`; the caller was just
+    // confirmed as the author above, and the update stays scoped to author_id.
+    const admin = getAdminClient();
+    if (!admin.success) {
+      return admin;
+    }
+    writer = admin.data;
+    payload = { ...fields, password_hash: change.data.hash };
+  }
+
+  const { data, error } = await writer
     .from("courses")
-    .update({
-      title,
-      description,
-      is_public: isPublic,
-      password_hash: passwordHash,
-      category,
-      level,
-    })
+    .update(payload)
     .eq("id", courseId)
     .eq("author_id", user.id)
-    .select()
+    .select(COURSE_COLUMNS)
     .single();
 
   if (error) {
@@ -351,22 +388,32 @@ export async function createCourseDraft({
     return { success: false, error: "Invalid level" };
   }
 
-  const passwordHash =
-    isPublic || !password ? null : await hashPassword(password);
+  const fields = {
+    author_id: user.id,
+    title,
+    slug: buildSlug(title),
+    description,
+    is_public: isPublic,
+    category,
+    level,
+  };
+  let writer: SupabaseClient = supabase;
+  let payload: Record<string, unknown> = fields;
+  if (!isPublic && password) {
+    // password_hash is not insertable by `authenticated`; author_id is the
+    // session user, so the server writes the row with the secret key.
+    const admin = getAdminClient();
+    if (!admin.success) {
+      return admin;
+    }
+    writer = admin.data;
+    payload = { ...fields, password_hash: await hashPassword(password) };
+  }
 
-  const { data, error } = await supabase
+  const { data, error } = await writer
     .from("courses")
-    .insert({
-      author_id: user.id,
-      title,
-      slug: buildSlug(title),
-      description,
-      is_public: isPublic,
-      password_hash: passwordHash,
-      category,
-      level,
-    })
-    .select()
+    .insert(payload)
+    .select(COURSE_COLUMNS)
     .single();
 
   if (error) {

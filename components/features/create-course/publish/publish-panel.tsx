@@ -45,7 +45,7 @@ export function PublishPanel({ course }: PublishPanelProps): React.JSX.Element {
   const checks = useMemo<readonly PublishCheck[]>(() => {
     const hasTitle = course.title.trim().length > 0;
     const hasDescription = (course.description ?? "").trim().length > 0;
-    const accessReady = course.is_public || course.password_hash !== null;
+    const accessReady = course.is_public || course.has_password;
     return [
       {
         label: "Course has a title",

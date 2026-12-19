@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["**/*.test.ts"],
-    exclude: ["node_modules", ".next"],
+    // Integration tests need a running local Supabase: npm run test:integration.
+    exclude: ["node_modules", ".next", "tests/integration/**"],
   },
 });

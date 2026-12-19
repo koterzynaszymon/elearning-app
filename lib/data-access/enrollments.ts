@@ -1,7 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import { verifyPassword } from "@/lib/security/password";
+import { enrollWithPassword } from "@/lib/data-access/private-enrollment";
 import { Result } from "@/app/types/profile";
 
 export async function getEnrolledCourseIds(): Promise<string[]> {
@@ -41,7 +41,7 @@ export async function enrollInCourse(
 
   const { data: course, error: courseError } = await supabase
     .from("courses")
-    .select("id, status, is_public, password_hash, author_id")
+    .select("id, status, is_public, author_id")
     .eq("id", courseId)
     .single();
 
@@ -58,17 +58,10 @@ export async function enrollInCourse(
     };
   }
 
+  // Private courses: RLS refuses a direct insert, so the password check and the
+  // write happen server-side with the secret key. user.id comes from the session.
   if (!course.is_public) {
-    if (!password || password.trim().length === 0) {
-      return { success: false, error: "This course requires a password" };
-    }
-    if (!course.password_hash) {
-      return { success: false, error: "This course is not joinable right now" };
-    }
-    const ok = await verifyPassword(password, course.password_hash);
-    if (!ok) {
-      return { success: false, error: "Incorrect password" };
-    }
+    return enrollWithPassword(user.id, courseId, password ?? "");
   }
 
   const { data: existing } = await supabase

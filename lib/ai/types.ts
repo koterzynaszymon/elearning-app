@@ -1,4 +1,5 @@
 import type { Result } from "@/app/types/profile";
+import type { AiUsageContext } from "./usage-log";
 
 /** Why a model call failed — the UI picks its message from the kind. */
 export type AiErrorKind =
@@ -39,5 +40,9 @@ export type AiTextRequest = {
  * Ollama (or anything else) means writing one more implementation of this.
  */
 export interface AiTextGenerator {
-  generateText(request: AiTextRequest): Promise<Result<string, AiError>>;
+  /**
+   * `usage` says who asked and for which feature; every model call, failed
+   * ones included, is recorded against it in ai_usage_log.
+   */
+  generateText(request: AiTextRequest, usage: AiUsageContext): Promise<Result<string, AiError>>;
 }

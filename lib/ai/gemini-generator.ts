@@ -2,6 +2,14 @@ import "server-only";
 
 import type { Result } from "@/app/types/profile";
 import type { AiError, AiTextGenerator, AiTextRequest } from "./types";
+import {
+  NO_TOKENS,
+  recordAiUsage,
+  tokensFromUsage,
+  type AiTokenCounts,
+  type AiUsageContext,
+  type GeminiUsageMetadata,
+} from "./usage-log";
 
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-3.1-flash-lite";
@@ -18,6 +26,7 @@ type GeminiResponse = {
     finishReason?: string;
   }>;
   promptFeedback?: { blockReason?: string };
+  usageMetadata?: GeminiUsageMetadata;
 };
 
 const BLOCKING_FINISH_REASONS: ReadonlySet<string> = new Set([
@@ -79,26 +88,46 @@ function wait(ms: number): Promise<void> {
 
 class GeminiTextGenerator implements AiTextGenerator {
   /** The free tier often answers 503 under load; one delayed retry clears most of those. */
-  async generateText(request: AiTextRequest): Promise<Result<string, AiError>> {
+  async generateText(
+    request: AiTextRequest,
+    usage: AiUsageContext,
+  ): Promise<Result<string, AiError>> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return fail("not-configured", "GEMINI_API_KEY is not set");
     }
     const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
 
-    const first = await this.callOnce(apiKey, model, request);
+    const first = await this.callOnce(apiKey, model, request, usage);
     if (first.success || first.error.kind !== "unavailable") {
       return first;
     }
     await wait(RETRY_DELAY_MS);
-    return this.callOnce(apiKey, model, request);
+    return this.callOnce(apiKey, model, request, usage);
   }
 
+  /** One HTTP call to the model; each one, retries included, leaves a row in ai_usage_log. */
   private async callOnce(
     apiKey: string,
     model: string,
     request: AiTextRequest,
+    usage: AiUsageContext,
   ): Promise<Result<string, AiError>> {
+    const { result, tokens } = await this.fetchOnce(apiKey, model, request);
+    await recordAiUsage({
+      context: usage,
+      model,
+      tokens,
+      errorKind: result.success ? null : result.error.kind,
+    });
+    return result;
+  }
+
+  private async fetchOnce(
+    apiKey: string,
+    model: string,
+    request: AiTextRequest,
+  ): Promise<{ result: Result<string, AiError>; tokens: AiTokenCounts }> {
     let response: Response;
     try {
       response = await fetch(`${GEMINI_ENDPOINT}/${model}:generateContent`, {
@@ -109,22 +138,27 @@ class GeminiTextGenerator implements AiTextGenerator {
         cache: "no-store",
       });
     } catch (cause: unknown) {
-      return fail("unavailable", cause instanceof Error ? cause.message : "network error");
+      const detail = cause instanceof Error ? cause.message : "network error";
+      return { result: fail("unavailable", detail), tokens: NO_TOKENS };
     }
 
     if (response.status === HTTP_TOO_MANY_REQUESTS) {
-      return fail("rate-limited", "provider quota exceeded");
+      return { result: fail("rate-limited", "provider quota exceeded"), tokens: NO_TOKENS };
     }
     if (!response.ok) {
       const kind = response.status >= HTTP_SERVER_ERROR ? "unavailable" : "bad-response";
-      return fail(kind, `HTTP ${response.status}: ${(await response.text()).slice(0, 500)}`);
+      const detail = `HTTP ${response.status}: ${(await response.text()).slice(0, 500)}`;
+      return { result: fail(kind, detail), tokens: NO_TOKENS };
     }
 
+    let json: GeminiResponse;
     try {
-      return extractText((await response.json()) as GeminiResponse);
+      json = (await response.json()) as GeminiResponse;
     } catch {
-      return fail("bad-response", "response was not JSON");
+      return { result: fail("bad-response", "response was not JSON"), tokens: NO_TOKENS };
     }
+    // A blocked or empty answer still consumed tokens, so they are counted too.
+    return { result: extractText(json), tokens: tokensFromUsage(json.usageMetadata) };
   }
 }
 
