@@ -12,6 +12,7 @@ import {
 } from "@/lib/ai/lesson-prompts";
 import { consumeAiQuota } from "@/lib/ai/rate-limit";
 import type { AiError, AiTextRequest } from "@/lib/ai/types";
+import type { AiUsageContext } from "@/lib/ai/usage-log";
 import { countLessonWords, lessonPlainText } from "@/lib/security/sanitize-html";
 import { createClient } from "@/lib/supabase/server";
 import { RECAP_MIN_WORDS } from "@/components/features/learn/recap/recap-availability";
@@ -30,6 +31,8 @@ const ERROR_MESSAGES: Record<AiError["kind"], string> = {
 type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
 
 type ReadableLesson = {
+  readonly id: string;
+  readonly courseId: string;
   readonly title: string;
   readonly text: string;
 };
@@ -81,13 +84,21 @@ async function getReadableLesson(
 ): Promise<Result<ReadableLesson>> {
   const { data, error } = await supabase
     .from("lessons")
-    .select("title, content")
+    .select("id, course_id, title, content")
     .eq("id", lessonId)
     .maybeSingle();
   if (error || !data) {
     return { success: false, error: "Lesson not found." };
   }
-  return { success: true, data: { title: data.title, text: lessonPlainText(data.content ?? "") } };
+  return {
+    success: true,
+    data: {
+      id: data.id,
+      courseId: data.course_id,
+      title: data.title,
+      text: lessonPlainText(data.content ?? ""),
+    },
+  };
 }
 
 async function isCourseAuthor(
@@ -103,8 +114,8 @@ async function isCourseAuthor(
   return data?.author_id === userId;
 }
 
-async function runModel(request: AiTextRequest): Promise<Result<string>> {
-  const result = await aiTextGenerator.generateText(request);
+async function runModel(request: AiTextRequest, usage: AiUsageContext): Promise<Result<string>> {
+  const result = await aiTextGenerator.generateText(request, usage);
   if (result.success) {
     return result;
   }
@@ -136,6 +147,12 @@ export async function askAboutLesson(request: LearnerHelpRequest): Promise<Resul
       selection: request.selection,
       question: request.prompt,
     }),
+    {
+      userId: auth.data.userId,
+      feature: "lesson_assistant",
+      courseId: lesson.data.courseId,
+      lessonId: lesson.data.id,
+    },
   );
 }
 
@@ -163,10 +180,16 @@ export async function assistLessonAuthor(request: AuthorAssistRequest): Promise<
       selection: request.selection,
       instruction: request.prompt,
     }),
+    { userId: auth.data.userId, feature: "author_assistant", courseId: request.courseId },
   );
 }
 
-async function getRecapLesson(lessonId: string): Promise<Result<ReadableLesson>> {
+type RecapTarget = {
+  readonly lesson: ReadableLesson;
+  readonly userId: string;
+};
+
+async function getRecapLesson(lessonId: string): Promise<Result<RecapTarget>> {
   const auth = await authorizeAiCall();
   if (!auth.success) return auth;
 
@@ -176,14 +199,27 @@ async function getRecapLesson(lessonId: string): Promise<Result<ReadableLesson>>
   if (countLessonWords(lesson.data.text) < RECAP_MIN_WORDS) {
     return { success: false, error: "This lesson is too short to recap." };
   }
-  return lesson;
+  return { success: true, data: { lesson: lesson.data, userId: auth.data.userId } };
+}
+
+function recapUsage(target: RecapTarget, feature: "lesson_summary" | "review_questions"): AiUsageContext {
+  return {
+    userId: target.userId,
+    feature,
+    courseId: target.lesson.courseId,
+    lessonId: target.lesson.id,
+  };
 }
 
 export async function summarizeLesson(lessonId: string): Promise<Result<string>> {
-  const lesson = await getRecapLesson(lessonId);
-  if (!lesson.success) return lesson;
+  const target = await getRecapLesson(lessonId);
+  if (!target.success) return target;
 
-  return runModel(buildSummaryPrompt({ lessonTitle: lesson.data.title, lessonText: lesson.data.text }));
+  const { lesson } = target.data;
+  return runModel(
+    buildSummaryPrompt({ lessonTitle: lesson.title, lessonText: lesson.text }),
+    recapUsage(target.data, "lesson_summary"),
+  );
 }
 
 function parseReviewQuestions(raw: string): Result<readonly ReviewQuestion[]> {
@@ -217,11 +253,13 @@ function parseReviewQuestions(raw: string): Result<readonly ReviewQuestion[]> {
 export async function generateLessonQuestions(
   lessonId: string,
 ): Promise<Result<readonly ReviewQuestion[]>> {
-  const lesson = await getRecapLesson(lessonId);
-  if (!lesson.success) return lesson;
+  const target = await getRecapLesson(lessonId);
+  if (!target.success) return target;
 
+  const { lesson } = target.data;
   const raw = await runModel(
-    buildReviewQuestionsPrompt({ lessonTitle: lesson.data.title, lessonText: lesson.data.text }),
+    buildReviewQuestionsPrompt({ lessonTitle: lesson.title, lessonText: lesson.text }),
+    recapUsage(target.data, "review_questions"),
   );
   if (!raw.success) return raw;
 

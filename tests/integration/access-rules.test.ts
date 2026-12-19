@@ -173,3 +173,92 @@ describe("row-level access to course content and data", () => {
     expect(blocked).toBe(true);
   });
 });
+
+describe("ai_usage_log: read-only for users, written only by the server", () => {
+  const usageRow = (userId: string, feature: string) => ({
+    user_id: userId,
+    feature,
+    model: "gemini-test",
+    input_tokens: 10,
+    output_tokens: 5,
+    success: true,
+  });
+
+  beforeAll(async () => {
+    const { error } = await fx.admin.from("ai_usage_log").insert([
+      usageRow(fx.participant.id, "ti_participant_feature"),
+      usageRow(fx.outsider.id, "ti_outsider_feature"),
+    ]);
+    if (error) {
+      throw new Error(`seed ai_usage_log failed: ${error.message}`);
+    }
+  });
+
+  it("TI-11 user: select from ai_usage_log → only their own rows", async () => {
+    const { data, error } = await fx.participant.client
+      .from("ai_usage_log")
+      .select("user_id, feature");
+
+    expect(error).toBeNull();
+    expect(data).toEqual([{ user_id: fx.participant.id, feature: "ti_participant_feature" }]);
+  });
+
+  it("TI-12 user: insert into ai_usage_log, even as themselves → permission denied", async () => {
+    const { error } = await fx.participant.client
+      .from("ai_usage_log")
+      .insert(usageRow(fx.participant.id, "ti_forged"));
+
+    expect(error?.code).toBe(INSUFFICIENT_PRIVILEGE);
+
+    const { count } = await fx.admin
+      .from("ai_usage_log")
+      .select("id", { count: "exact", head: true })
+      .eq("feature", "ti_forged");
+    expect(count).toBe(0);
+  });
+
+  it("TI-13 user: update or delete their own ai_usage_log row → permission denied, row intact", async () => {
+    const update = await fx.participant.client
+      .from("ai_usage_log")
+      .update({ input_tokens: 0 })
+      .eq("user_id", fx.participant.id);
+    const remove = await fx.participant.client
+      .from("ai_usage_log")
+      .delete()
+      .eq("user_id", fx.participant.id);
+
+    expect(update.error?.code).toBe(INSUFFICIENT_PRIVILEGE);
+    expect(remove.error?.code).toBe(INSUFFICIENT_PRIVILEGE);
+
+    const { data } = await fx.admin
+      .from("ai_usage_log")
+      .select("input_tokens")
+      .eq("user_id", fx.participant.id);
+    expect(data).toEqual([{ input_tokens: 10 }]);
+  });
+
+  it("TI-14 anon: select from ai_usage_log → permission denied", async () => {
+    const { data, error } = await fx.anon.from("ai_usage_log").select("id");
+
+    expect(data).toBeNull();
+    expect(error?.code).toBe(INSUFFICIENT_PRIVILEGE);
+  });
+
+  it("TI-15 server (secret key): can insert a usage row, incl. a failed call", async () => {
+    const { error } = await fx.admin.from("ai_usage_log").insert({
+      ...usageRow(fx.outsider.id, "ti_server_write"),
+      success: false,
+      error_kind: "rate-limited",
+    });
+
+    expect(error).toBeNull();
+  });
+
+  it("TI-16 the success flag and error_kind must agree (CHECK constraint)", async () => {
+    const { error } = await fx.admin
+      .from("ai_usage_log")
+      .insert({ ...usageRow(fx.outsider.id, "ti_inconsistent"), success: false });
+
+    expect(error?.code).toBe("23514");
+  });
+});
